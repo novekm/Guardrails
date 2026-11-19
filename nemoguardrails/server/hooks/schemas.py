@@ -48,6 +48,17 @@ class ClaudeCodePreToolUseRequest(BaseModel):
     tool_use_id: str
 
 
+class ClaudeCodeUserPromptSubmitRequest(BaseModel):
+    """Claude Code's `UserPromptSubmit` hook input: the prompt a user sends, before the model sees it."""
+
+    # Undeclared fields are kept as extras, unchecked, so an agent release can add or change them.
+    model_config = ConfigDict(extra="allow")
+
+    # Claude Code UserPromptSubmit input fields (https://code.claude.com/docs/en/hooks#userpromptsubmit-input)
+    hook_event_name: Literal["UserPromptSubmit"]
+    prompt: str
+
+
 class CodexPreToolUseRequest(BaseModel):
     """Codex's `PreToolUse` hook input, requiring only the fields the server reads."""
 

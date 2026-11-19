@@ -121,6 +121,42 @@ Claude Code handles each hooks server response as follows:
 The hooks server never returns `permissionDecision: "allow"`, which would skip Claude Code's permission prompt.
 Your permission rules keep applying to every call the hooks server allows.
 
+## Check Prompts Before the Model
+
+The same path checks a prompt before the model sees it. Add an `http` hook on `UserPromptSubmit` beside the one on `PreToolUse`:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "http", "url": "http://localhost:8100/v1/hooks/claude-code", "timeout": 30, "onFailure": "block"}]}
+    ]
+  }
+}
+```
+
+The server checks the prompt with the input rails of its config, `rails.input.flows`, as a user message. A rail that needs no model, such as `regex check input`, decides without a model call:
+
+```yaml
+rails:
+  config:
+    regex_detection:
+      input:
+        patterns: ["ignore (all )?previous instructions"]
+        case_insensitive: true
+  input:
+    flows:
+      - regex check input
+```
+
+| Outcome | Answer | What Claude Code does |
+|---|---|---|
+| Allow | `{}` | Sends the prompt to the model. |
+| A rail blocks | `{"decision": "block", "reason": "NeMo Guardrails: <rail>"}` | Drops the prompt before the model is called, and shows the reason. |
+| A rail fails | `500` with code `rail_failed` | With `onFailure: "block"`, drops the prompt. |
+
+A config with no input rails allows every prompt. With `hooks_server.decision_record` set, each decision is recorded with `kind` `prompt`, the rule that decided, and the prompt's SHA-256 and length, never its text. Refer to `examples/configs/agent_hooks/prompt_rails`.
+
 ## Claude Code Tool Names
 
 The hooks server matches tool names exactly as Claude Code sends them:

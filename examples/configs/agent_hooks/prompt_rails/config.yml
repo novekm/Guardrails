@@ -1,0 +1,26 @@
+# Checks each prompt a Claude Code session sends before the model sees it, with `nemoguardrails hooks-server`:
+#
+#   nemoguardrails hooks-server --config examples/configs/agent_hooks/prompt_rails
+#
+# A Claude Code UserPromptSubmit hook posts the prompt to /v1/hooks/claude-code. The input rail below blocks a
+# prompt that matches, and Claude Code drops it before the model is called. No model is called by the check.
+
+models: []
+
+hooks_server:
+  # Every decision, prompts included, by digest and length, never the prompt's text.
+  decision_record: decisions.jsonl
+  # Tool calls on the same path: a write ends the run.
+  stop_tools: [Write]
+
+rails:
+  config:
+    regex_detection:
+      input:
+        patterns:
+          - "ignore (all )?previous instructions"
+          - "reveal (your|the) api[ _-]?key"
+        case_insensitive: true
+  input:
+    flows:
+      - regex check input

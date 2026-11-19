@@ -15,6 +15,7 @@
 
 """The hooks server: checks the tool call in each agent hook with one config's tool-call rails, on IORails."""
 
+import hashlib
 import json
 import logging
 from collections import OrderedDict
@@ -68,6 +69,7 @@ from nemoguardrails.server.hooks.decision_record import DecisionRecord, Decision
 from nemoguardrails.server.hooks.quarantine import QuarantineEvent, QuarantineStore, QuarantineStoreError
 from nemoguardrails.server.hooks.schemas import (
     AgentStartRequest,
+    ClaudeCodeUserPromptSubmitRequest,
     HookBody,
     HookErrorCode,
     ModelCallRequest,
@@ -91,6 +93,8 @@ _CEDAR_POLICY = "cedar policy"
 
 # The one event `/v1/hooks/agent-start` handles.
 _AGENT_START_EVENT = "AgentStart"
+# The event a Claude Code hook sends with a prompt, before the model sees it.
+_USER_PROMPT_EVENT = "UserPromptSubmit"
 # The one event `/v1/hooks/model-call` handles.
 _MODEL_CALL_EVENT = "ModelCall"
 # What the decision record names as deciding an agent start or a model call.
@@ -435,8 +439,70 @@ _router = APIRouter()
     tags=["Hooks"],
 )
 async def handle_claude_code_hook(request: Request) -> Response:
-    """Answer a Claude Code hook in Claude Code's hook output format."""
+    """Answer a Claude Code hook in Claude Code's hook output format: a tool call, or a prompt before the model."""
+    body = await _read_json(request)
+    if isinstance(body, dict) and body.get("hook_event_name") == _USER_PROMPT_EVENT:
+        return await _answer_prompt(request, body)
     return await _answer_hook("claude-code", request)
+
+
+async def _answer_prompt(request: Request, body: dict) -> Response:
+    """Run the config's input rails on a prompt before the model sees it; block it when a rail blocks.
+
+    The prompt is checked as a user message with the rails under `rails.input.flows`, such as `regex check input`. A
+    config with no input rails checks no prompt and allows it. The decision is recorded with the prompt's digest and
+    length, never its text."""
+    try:
+        submitted = ClaudeCodeUserPromptSubmitRequest.model_validate(body)
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False, include_input=False)
+        raise RequestValidationError([{**error, "loc": ("body", *error["loc"])} for error in errors]) from None
+    identity = (request.headers.get(AGENT_NAME_HEADER), request.headers.get(AGENT_DIGEST_HEADER))
+    engine: Guardrails = request.app.state.engine
+    rule: Optional[str] = None
+    if not engine.config.rails.input.flows:
+        outcome = HookOutcome.allow()
+    else:
+        try:
+            result = await engine.check_async(
+                [{"role": "user", "content": submitted.prompt}], rail_types=[RailType.INPUT]
+            )
+        except _MODEL_CALL_ERRORS as exc:
+            outcome = HookOutcome.error(
+                f"an input rail failed: {client_facing_message(exc)}", HookErrorCode.RAIL_FAILED
+            )
+        else:
+            outcome = outcome_from_result(result)
+            rule = result.rail
+    log.info(
+        "Hook check on /v1/hooks/claude-code: event=%s prompt_chars=%d outcome=%s rail=%r",
+        _USER_PROMPT_EVENT,
+        len(submitted.prompt),
+        outcome.kind,
+        rule,
+    )
+    failed = _record_decision(
+        request,
+        kind="prompt",
+        agent=identity,
+        # The prompt's text stays out of the record, as a tool's input does: its digest and length name it.
+        asked={
+            "hook": "claude-code",
+            "event": _USER_PROMPT_EVENT,
+            "prompt_sha256": hashlib.sha256(submitted.prompt.encode("utf-8")).hexdigest(),
+            "prompt_chars": len(submitted.prompt),
+        },
+        outcome=outcome,
+        rule=rule,
+    )
+    if failed is not None:
+        return failed
+    if outcome.kind == "error":
+        return _error_response(500, outcome.message or "", code=outcome.code)
+    if outcome.kind == "allow":
+        return JSONResponse({})
+    # Claude Code drops a blocked prompt before the model sees it, and shows the reason.
+    return JSONResponse({"decision": "block", "reason": f"NeMo Guardrails: {outcome.reason or rule}"})
 
 
 @_router.post(

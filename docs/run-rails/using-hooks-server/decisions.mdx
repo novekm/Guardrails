@@ -16,7 +16,7 @@ hooks_server:
   decision_record: decisions.jsonl
 ```
 
-The server then adds one JSON line to the file for every decision it gives: each agent start, each tool call and each model call.
+The server then adds one JSON line to the file for every decision it gives: each agent start, each tool call, each prompt and each model call.
 A line holds `seq`, `at`, `kind`, `agent_name`, `agent_digest`, `run_id` (from the `x-nemo-run-id` header), `asked`, `outcome`, `reason`, `rule` and `by`.
 For a tool call, `asked` names the tool and its argument names, never the argument values.
 The server writes the line before it answers. If the line can't be written, the server answers `500` with the code `decision_record_failed` and gives no decision.
