@@ -929,7 +929,7 @@ class TestExampleConfig:
         examples = sorted(path.name for path in EXAMPLE_CONFIGS_PATH.iterdir() if path.is_dir())
 
         assert examples == sorted(
-            [*EXAMPLE_CONFIGS.values(), "agent_start", "cedar", "decisions", "prompt_rails", "stop"]
+            [*EXAMPLE_CONFIGS.values(), "agent_start", "cedar", "decisions", "dogwood", "prompt_rails", "stop"]
         )
 
     @pytest.mark.parametrize("agent", AGENTS)
