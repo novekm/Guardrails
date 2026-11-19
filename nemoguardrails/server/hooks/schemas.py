@@ -110,6 +110,25 @@ class AgentPolicy(BaseModel):
     enforcers: list[str] = Field(description="The enforcers the policy needs, such as `openshell`.")
 
 
+class AgentRegistration(BaseModel):
+    """The platform's registration of the agent, as the platform's own lookup found it. Never read from the package."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    registered: StrictBool = Field(description="Whether the platform has a registration for this agent at this digest.")
+    registry: Optional[str] = Field(
+        default=None, description="Where the registration lives, such as an AWS Agent Registry id."
+    )
+    record_id: Optional[str] = Field(default=None, min_length=1)
+    status: Optional[str] = Field(
+        default=None, min_length=1, description="The record's lifecycle status, such as `APPROVED`."
+    )
+    lock_digest: Optional[str] = Field(
+        default=None, min_length=1, description="The lock digest the record was registered with."
+    )
+    workload_identity: Optional[str] = Field(default=None, min_length=1, description="The identity the agent runs as.")
+
+
 class AgentStartRequest(BaseModel):
     """The facts about an agent that is about to start: its parts, the models it names, and its policies."""
 
@@ -138,6 +157,11 @@ class AgentStartRequest(BaseModel):
     policies: list[AgentPolicy] = Field(default_factory=list)
     enforcers_present: list[str] = Field(
         default_factory=list, description="The enforcers the caller says run where the agent starts."
+    )
+    registration: Optional[AgentRegistration] = Field(
+        default=None,
+        description="The platform's registration of the agent, from the platform's lookup. Rules read it as "
+        "`context.registration`; absent when the caller looked nothing up.",
     )
 
     @model_validator(mode="after")

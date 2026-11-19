@@ -265,7 +265,9 @@ class CedarAgentStartRules:
     def decide(self, request: AgentStartRequest) -> Optional[str]:
         """Why Cedar denies the start, naming the first resource it denies; None to allow."""
         agent = _agent_entity(request.agent_name, request.agent_digest)
-        context = {"enforcers_present": sorted(set(request.enforcers_present))}
+        context: dict[str, Any] = {"enforcers_present": sorted(set(request.enforcers_present))}
+        if request.registration is not None:
+            context["registration"] = cedar_record(request.registration.model_dump(exclude_none=True))
         asked: list[tuple[dict[str, Any], str]] = [(agent, f"agent '{quoted_identity(request.agent_name)}'")]
         for part in request.parts:
             attrs: dict[str, Any] = {"id": part.id, "type": part.type, "source": part.source, "local": part.local}

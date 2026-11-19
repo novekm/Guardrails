@@ -17,7 +17,7 @@ namespace Hooks {
   action start appliesTo {
     principal: [Agent],
     resource: [Agent, Part, Model, Policy],
-    context: { "enforcers_present": Set<String> }
+    context: { "enforcers_present": Set<String>, "registration"?: { "registered": Bool, "registry"?: String, "record_id"?: String, "status"?: String, "lock_digest"?: String, "workload_identity"?: String } }
   };
 
   // Asked once for each tool call. `arguments` holds the call's arguments that Cedar can hold; declare the ones your

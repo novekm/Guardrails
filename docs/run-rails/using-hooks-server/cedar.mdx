@@ -92,6 +92,22 @@ The context has two attributes:
 A call whose arguments are not a JSON object is denied before Cedar is asked, as with YAML rules.
 Per-tool rails under `rails.tool_call.per_tool` still run on a call Cedar allows; they check content, not which calls are allowed.
 
+### Refuse an Agent with No Approved Registration
+
+When the caller looks the agent up in its registry, it sends the result as `registration`, and a start rule reads it as `context.registration`. A rule that lets only an approved registration of this exact package start:
+
+```cedar
+@id("registered-and-approved")
+forbid(principal, action == Hooks::Action::"start", resource)
+unless {
+  context has registration && context.registration.registered &&
+  context.registration has status && context.registration.status == "APPROVED" &&
+  context.registration has lock_digest && principal has digest && context.registration.lock_digest == principal.digest
+};
+```
+
+A start with no `registration` is refused by this rule, and so is one whose record is not approved or was registered with another package digest. The server reads the fact; it does not query a registry.
+
 ## Allow, Deny, Stop and Quarantine
 
 `permit` and `forbid` decide allow and deny.

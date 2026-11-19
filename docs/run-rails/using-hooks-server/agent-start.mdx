@@ -63,6 +63,7 @@ A configuration with no `agent_start` section answers `/v1/hooks/agent-start` th
 | `models` | array of strings | Every model the run may use: the models the agent and the agents it calls declare, and the model the caller's config binds the run to. Each rule judges every one. |
 | `declared_models` | array of strings, optional | Of `models`, the ones the agent's package declares. |
 | `bound_model` | string, optional | Of `models`, the one the caller's config binds the run to: the model that will run. A model named here or in `declared_models` and missing from `models` is added to it. |
+| `registration` | object, optional | The platform's registration of the agent, from the platform's own lookup, never from the package: `registered` (boolean, required), and optional `registry`, `record_id`, `status`, `lock_digest` and `workload_identity`. Cedar rules read it as `context.registration`; YAML rules ignore it. Unknown members are refused. |
 | `policies` | array | Optional. The policies the agent brings: `id`, `required` (default `true`), and `enforcers`, the enforcers each needs. |
 | `enforcers_present` | array of strings | Optional. The enforcers the caller says run where the agent starts. |
 

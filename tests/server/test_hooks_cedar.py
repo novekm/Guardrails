@@ -376,3 +376,63 @@ class TestConfig:
         with TestClient(create_hooks_app(RailsConfig.from_path(str(YAML_START_CONFIG)))) as client:
             body = {**START, "policies": [], "enforcers_present": []}
             assert client.post("/v1/hooks/agent-start", json=body).json() == {"decision": "allow"}
+
+
+REGISTERED_AND_APPROVED = (
+    PERMIT_ALL_STARTS
+    + """
+@id("registered-and-approved")
+forbid(principal, action == Hooks::Action::"start", resource)
+unless {
+  context has registration && context.registration.registered &&
+  context.registration has status && context.registration.status == "APPROVED" &&
+  context.registration has lock_digest && principal has digest && context.registration.lock_digest == principal.digest
+};
+"""
+)
+
+
+class TestRegistration:
+    """The platform's registration of the agent, a fact the caller looked up; a rule can refuse an unregistered one."""
+
+    def _client(self, tmp_path):
+        pytest.importorskip("cedarpy")
+        _write_policies(tmp_path / "start", registered=REGISTERED_AND_APPROVED)
+        (tmp_path / "hooks.cedarschema").write_text(SCHEMA.read_text(encoding="utf-8"), encoding="utf-8")
+        config = {
+            "models": [],
+            "hooks_server": {"agent_start": {"cedar": {"policies": "start", "schema": "hooks.cedarschema"}}},
+        }
+        return TestClient(_app(config, tmp_path))
+
+    @pytest.mark.parametrize(
+        ("registration", "decision"),
+        [
+            (None, "deny"),
+            ({"registered": False}, "deny"),
+            ({"registered": True, "status": "DRAFT", "lock_digest": "sha256:abc"}, "deny"),
+            ({"registered": True, "status": "APPROVED", "lock_digest": "sha256:other"}, "deny"),
+            ({"registered": True, "registry": "agent-registry", "record_id": "r-1", "status": "APPROVED",
+              "lock_digest": "sha256:abc", "workload_identity": "role/release-reviewer"}, "allow"),
+        ],
+    )  # fmt: skip
+    def test_only_an_approved_registration_at_this_digest_starts(self, tmp_path, registration, decision):
+        body = dict(START) if registration is None else {**START, "registration": registration}
+        with self._client(tmp_path) as client:
+            answer = client.post("/v1/hooks/agent-start", json=body).json()
+        assert answer["decision"] == decision
+        if decision == "deny":
+            assert "registered-and-approved" in answer["reason"]
+
+    def test_a_registration_with_an_unknown_member_is_refused(self, tmp_path):
+        with self._client(tmp_path) as client:
+            response = client.post(
+                "/v1/hooks/agent-start", json={**START, "registration": {"registered": True, "owner": "x"}}
+            )
+        assert response.status_code == 422
+
+    def test_yaml_rules_accept_the_fact_and_ignore_it(self):
+        config = {"models": [], "hooks_server": {"agent_start": {"allowed_models": [MODEL]}}}
+        with TestClient(create_hooks_app(RailsConfig.from_content(config=config))) as client:
+            body = {**START, "registration": {"registered": False}}
+            assert client.post("/v1/hooks/agent-start", json=body).json() == {"decision": "allow"}
