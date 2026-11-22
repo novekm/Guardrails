@@ -118,7 +118,9 @@ actions:
     description: |
       Checks a NeMo Relay tool conditional-execution guardrail. Extra input fields
       return `422`. An allow returns `{"decision": "allow"}`; a deny includes a
-      reason without a prefix. The plugin maps these to `Ok(None)` and
+      reason without a prefix. Each answer names the rule that decided in `rule`,
+      when a configured rule decided: a Cedar policy's label, a `hooks_server` tool
+      list, or a per-tool rail. The plugin maps these to `Ok(None)` and
       `Ok(Some(reason))`, and maps any error, timeout, or failed connection to `Err`.
 
       See [Hooks Server Results and Errors](/run-guardrailed-inference/using-hooks-server/results-and-errors#errors)
@@ -142,10 +144,10 @@ actions:
             examples:
               deny:
                 summary: Deny
-                value: {decision: deny, reason: regex check tool call}
+                value: {decision: deny, reason: regex check tool call, rule: regex check tool call}
               allow:
                 summary: Allow
-                value: {decision: allow}
+                value: {decision: allow, rule: allowed_tools}
 # Fern normalizes health+json to application/json. Generate these pages directly
 # from the handler so the documented media type remains accurate.
 - target: $.paths['/v1/health']

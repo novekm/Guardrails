@@ -17,6 +17,7 @@
 
 import logging
 from pathlib import Path
+from typing import Optional
 
 import jsonschema
 import pytest
@@ -63,10 +64,14 @@ def _answer(agent: str, tool_name: str, tool_input: dict, config: dict = STOP_CO
     return response.json()
 
 
-def _stopped(agent: str, reason: str) -> dict:
-    """*agent*'s stop: a deny of the call, and for Claude Code and Relay the stop itself."""
+def _stopped(agent: str, reason: str, rule: Optional[str] = None) -> dict:
+    """*agent*'s stop: a deny of the call, and for Claude Code and Relay the stop itself; Relay's names the *rule*."""
     if agent == "nemo-relay":
-        return {"decision": "stop", "reason": reason}
+        return (
+            {"decision": "stop", "reason": reason}
+            if rule is None
+            else {"decision": "stop", "reason": reason, "rule": rule}
+        )
     denied = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -83,23 +88,24 @@ class TestStopTools:
     @pytest.mark.parametrize("agent", AGENTS)
     def test_a_stop_tool_by_name_stops_the_run(self, agent):
         assert _answer(agent, "drop_database", {"name": "prod"}) == _stopped(
-            agent, "tool call 'drop_database' is a stop tool"
+            agent, "tool call 'drop_database' is a stop tool", "stop_tools"
         )
 
     @pytest.mark.parametrize("agent", AGENTS)
     def test_a_stop_argument_stops_the_run(self, agent):
         answer = _answer(agent, "Bash", {"command": "ls", "dangerously_disable_sandbox": True})
         assert answer == _stopped(
-            agent, "tool call 'Bash' passes argument 'dangerously_disable_sandbox', which stops the run"
+            agent, "tool call 'Bash' passes argument 'dangerously_disable_sandbox', which stops the run", "stop_tools"
         )
 
     def test_a_call_without_the_stop_argument_is_decided_as_before(self):
-        assert _answer("nemo-relay", "Bash", {"command": "ls"}) == {"decision": "allow"}
+        assert _answer("nemo-relay", "Bash", {"command": "ls"}) == {"decision": "allow", "rule": "allow_unlisted_tools"}
 
     def test_a_blocked_tool_is_only_denied(self):
         assert _answer("nemo-relay", "WebFetch", {"url": "x"}) == {
             "decision": "deny",
             "reason": "tool call 'WebFetch' is a blocked tool",
+            "rule": "blocked_tools",
         }
 
     def test_a_stop_wins_over_an_allowlist(self):
@@ -115,7 +121,7 @@ class TestStopTools:
 
     def test_stop_tools_alone_is_a_policy_that_can_deny(self):
         config = {"models": [], "hooks_server": {"stop_tools": ["drop_database"]}}
-        assert _answer("nemo-relay", "ls", {}, config) == {"decision": "allow"}
+        assert _answer("nemo-relay", "ls", {}, config) == {"decision": "allow", "rule": "allow_unlisted_tools"}
         assert _answer("nemo-relay", "drop_database", {}, config)["decision"] == "stop"
 
     def test_a_stop_tool_named_twice_is_refused(self):
@@ -126,13 +132,16 @@ class TestStopTools:
 class TestStopRails:
     @pytest.mark.parametrize("agent", AGENTS)
     def test_a_stop_rail_that_blocks_stops_the_run(self, agent):
-        assert _answer(agent, "Bash", {"command": "rm -rf /"}) == _stopped(agent, "regex check tool call")
+        assert _answer(agent, "Bash", {"command": "rm -rf /"}) == _stopped(
+            agent, "regex check tool call", "regex check tool call"
+        )
 
     def test_a_rail_not_listed_only_denies(self):
         config = {**STOP_CONFIG, "hooks_server": {**STOP_CONFIG["hooks_server"], "stop_rails": []}}
         assert _answer("nemo-relay", "Bash", {"command": "rm -rf /"}, config) == {
             "decision": "deny",
             "reason": "regex check tool call",
+            "rule": "regex check tool call",
         }
 
     def test_a_stop_rail_that_no_flow_runs_is_refused(self):
@@ -168,7 +177,7 @@ class TestExampleConfig:
                     "tool_input": tool_input,
                 },
             ).json()
-            assert ask("search", {"query": "weather"}) == {"decision": "allow"}
+            assert ask("search", {"query": "weather"}) == {"decision": "allow", "rule": "allowed_tools"}
             assert ask("search", {"query": ""})["decision"] == "deny"
             assert ask("delete_index", {"index": "docs"})["decision"] == "stop"
             assert ask("search", {"query": "x", "admin_override": True})["decision"] == "stop"

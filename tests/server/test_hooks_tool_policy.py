@@ -138,3 +138,25 @@ class TestNames:
     def test_allowed_arguments_are_an_entrys_list_or_none(self, hooks, arguments):
         """A tool's allowed arguments are its allowed_tools entry's list, or None when any argument is allowed."""
         assert _policy(**hooks).allowed_arguments("Bash") == arguments
+
+
+class TestDecidingList:
+    @pytest.mark.parametrize(
+        ("config", "tool", "arguments", "rule"),
+        [
+            ({"blocked_tools": ["Bash"]}, "Bash", {"command": "ls"}, "blocked_tools"),
+            (
+                {"blocked_tools": [{"name": "Bash", "arguments": ["sandbox"]}]},
+                "Bash",
+                {"sandbox": False},
+                "blocked_tools",
+            ),
+            ({"allowed_tools": ["Read"], "allow_unlisted_tools": False}, "Bash", {}, "allowed_tools"),
+            ({"allowed_tools": [{"name": "search", "arguments": ["query"]}]}, "search", {"limit": 3}, "allowed_tools"),
+        ],
+        ids=["blocked-by-name", "blocked-argument", "unlisted", "unlisted-argument"],
+    )
+    def test_the_list_that_denies_a_call_is_named(self, config, tool, arguments, rule):
+        policy = _policy(**config)
+        assert policy.decide(tool, arguments) is not None
+        assert policy.deciding_list(tool, arguments) == rule

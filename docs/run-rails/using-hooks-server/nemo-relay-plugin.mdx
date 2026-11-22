@@ -198,7 +198,7 @@ With the hooks server running the Claude Code example configuration, check the p
    The hooks server logs the check:
 
     ```text
-    INFO:nemoguardrails.server.hooks.app:Hook check on /v1/hooks/nemo-relay: event=NemoRelayToolConditionalExecutionGuardrail tool_name='Bash' tool_use_id=None outcome=deny code=None rail='regex check tool call'
+    INFO:nemoguardrails.server.hooks.app:Hook check on /v1/hooks/nemo-relay: event=NemoRelayToolConditionalExecutionGuardrail tool_name='Bash' tool_use_id=None outcome=deny code=None rail='regex check tool call' rule='regex check tool call' agent_name=None agent_digest=None run_id=None
     ```
 
 1. Stop the hooks server and ask Claude to run any command.
@@ -376,6 +376,9 @@ The plugin turns the hooks server's answer into the guardrail's result, and Rela
 | A status other than `200`, an invalid decision body, a timeout, or a failed connection | An error: `NeMo Guardrails check failed for tool call '<tool>': <detail>` | Relay's hook exits `2`, and the agent blocks the call | The tool runs, unless `NEMO_RELAY_PI_FAIL=closed` | `RuntimeError: internal error: ...` |
 
 The managed pi extension blocks both denied calls and failed checks.
+
+A rejection ends with ` (rule '<rule>')` when the hooks server names the rule that decided.
+The plugin also emits every decision as the mark `nemo_guardrails.decision` on Relay's event stream, with `{"tool_name", "decision", "rule", "reason"}`, so a host that records decisions can read them as separate values.
 
 The reason for a deny comes from the hooks server: the tool policy's reason, or the name of the per-tool rail that blocked the call.
 For every deny reason and error, refer to [Hooks Server Results and Errors](/run-guardrailed-inference/using-hooks-server/results-and-errors).

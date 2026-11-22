@@ -94,6 +94,13 @@ _TOOL_POLICY = "tool policy"
 _CEDAR_POLICY = "cedar policy"
 # The same, when the config's Dogwood policies decide the call.
 _DOGWOOD_POLICY = "dogwood policy"
+# The rule a call from a quarantined agent is answered by: the quarantine the store holds.
+_HELD_QUARANTINE = "quarantine"
+
+# The agent name, agent digest and run id the request being checked names in its headers, each None when unsent.
+_CALLER: ContextVar[tuple[Optional[str], Optional[str], Optional[str]]] = ContextVar(
+    "hooks_caller", default=(None, None, None)
+)
 
 # The one event `/v1/hooks/agent-start` handles.
 _AGENT_START_EVENT = "AgentStart"
@@ -878,6 +885,8 @@ async def _answer_hook(agent: HookAgent, request: Request) -> Response:
     identity = (request.headers.get(AGENT_NAME_HEADER), request.headers.get(AGENT_DIGEST_HEADER))
     _decided_by.set(None)
     dogwood: Optional[DogwoodToolRules] = request.app.state.dogwood_tool_rules
+    # The check's log line names who called and for which run, whichever rule ends up deciding.
+    _CALLER.set((*identity, request.headers.get(RUN_ID_HEADER)))
     try:
         outcome = await _check_tool_call(
             request.app.state.engine,
@@ -913,8 +922,8 @@ async def _answer_hook(agent: HookAgent, request: Request) -> Response:
             ),
         },
         outcome=outcome,
-        # The rule or rail that decided; none for a call nothing denied.
-        rule=_decided_by.get(),
+        # The rule that decided, as the answer names it; else the rail, or none for a call nothing denied.
+        rule=outcome.rule or _decided_by.get(),
     )
     if failed is not None:
         return failed
@@ -1023,7 +1032,7 @@ async def _check_tool_call(
     if quarantine is not None and agent_name:
         held = quarantine.find(agent_name, agent_digest)
         if held is not None:
-            outcome = HookOutcome.quarantine(_quarantined_reason(held))
+            outcome = HookOutcome.quarantine(_quarantined_reason(held)).with_rule(_HELD_QUARANTINE)
             _log_check(adapter, call, outcome, rail="quarantine")
             return outcome
     if not isinstance(call.arguments, dict):
@@ -1035,11 +1044,11 @@ async def _check_tool_call(
         if dogwood is not None:
             rules, history, unavailable = dogwood
             now = datetime.now(timezone.utc)
-            kind, reason = rules.decide(call.name, call.arguments, *identity, history, now, unavailable)
+            kind, reason, rule = rules.decide(call.name, call.arguments, *identity, history, now, unavailable)
             rail = _DOGWOOD_POLICY
         else:
             assert cedar is not None
-            kind, reason = cedar.decide(call.name, call.arguments, *identity)
+            kind, reason, rule = cedar.decide(call.name, call.arguments, *identity)
             rail = _CEDAR_POLICY
         if kind != "allow":
             reason = reason or kind
@@ -1047,27 +1056,29 @@ async def _check_tool_call(
                 outcome = _quarantine_by_rule(quarantine, identity, reason)
             else:
                 outcome = HookOutcome.stop(reason) if kind == "stop" else HookOutcome.deny(reason)
+            outcome = outcome.with_rule(rule)
             _log_check(adapter, call, outcome, rail=rail)
             return outcome
-        return await _run_per_tool_rails(engine, policy, adapter, call, quarantine, identity)
+        return await _run_per_tool_rails(engine, policy, adapter, call, quarantine, identity, allowed_by=rule)
     # A quarantine, then a stop, are checked first: a call that ends the run is denied too, whatever else the policy
     # says about it.
     reason = policy.quarantines(call.name, call.arguments)
     if reason is not None:
-        outcome = _quarantine_by_rule(quarantine, identity, reason)
+        outcome = _quarantine_by_rule(quarantine, identity, reason).with_rule("quarantine_tools")
         _log_check(adapter, call, outcome, rail=_TOOL_POLICY)
         return outcome
     reason = policy.stops(call.name, call.arguments)
     if reason is not None:
-        outcome = HookOutcome.stop(reason)
+        outcome = HookOutcome.stop(reason).with_rule("stop_tools")
         _log_check(adapter, call, outcome, rail=_TOOL_POLICY)
         return outcome
     reason = policy.decide(call.name, call.arguments)
     if reason is not None:
-        outcome = HookOutcome.deny(reason)
+        outcome = HookOutcome.deny(reason).with_rule(policy.deciding_list(call.name, call.arguments))
         _log_check(adapter, call, outcome, rail=_TOOL_POLICY)
         return outcome
-    return await _run_per_tool_rails(engine, policy, adapter, call, quarantine, identity)
+    allowed_by = "allowed_tools" if call.name in policy.allowed else "allow_unlisted_tools"
+    return await _run_per_tool_rails(engine, policy, adapter, call, quarantine, identity, allowed_by=allowed_by)
 
 
 async def _run_per_tool_rails(
@@ -1077,11 +1088,13 @@ async def _run_per_tool_rails(
     call: ToolInvocation,
     quarantine: Optional[QuarantineStore],
     identity: tuple[Optional[str], Optional[str]],
+    allowed_by: Optional[str] = None,
 ) -> HookOutcome:
-    """Run the per-tool rails of a call the rules allowed, and log the verdict."""
+    """Run the per-tool rails of a call the rules allowed, and log the verdict. *allowed_by* is the rule that let the
+    call through to them, which an allow names when no per-tool rail ran."""
     # Only a tool with per-tool rails needs the check: it would run nothing else, and would take a queue slot.
     if not engine.config.rails.tool_call.per_tool.get(call.name):
-        outcome = HookOutcome.allow()
+        outcome = HookOutcome.allow().with_rule(allowed_by)
         _log_check(adapter, call, outcome, rail=None)
         return outcome
     try:
@@ -1097,6 +1110,9 @@ async def _run_per_tool_rails(
         outcome = _quarantine_by_rule(quarantine, identity, outcome.reason or result.rail)
     elif outcome.kind == "deny" and result.rail in engine.config.hooks_server.stop_rails:
         outcome = HookOutcome.stop(outcome.reason or result.rail)
+    if outcome.kind != "error":
+        # The per-tool rail that decided, or for an allow every rail passed, the rule that let the call reach them.
+        outcome = outcome.with_rule(allowed_by if outcome.kind == "allow" else result.rail)
     _log_check(adapter, call, outcome, rail=result.rail)
     return outcome
 
@@ -1149,11 +1165,14 @@ def _quarantined_reason(held: QuarantineEvent) -> str:
 
 
 def _log_check(adapter: HookAdapter, call: ToolInvocation, outcome: HookOutcome, rail: Optional[str]) -> None:
-    """Log one line for a check, without the tool's input; an error, which no rail decided, as a warning."""
+    """Log one line for a check, without the tool's input; an error, which no rail decided, as a warning. The line
+    names the rule that decided, and the agent, its digest and the run the request's headers name."""
     _decided_by.set(rail)
+    agent_name, agent_digest, run_id = _CALLER.get()
     log.log(
         logging.WARNING if outcome.kind == "error" else logging.INFO,
-        "Hook check on /v1/hooks/%s: event=%s tool_name=%r tool_use_id=%r outcome=%s code=%s rail=%r",
+        "Hook check on /v1/hooks/%s: event=%s tool_name=%r tool_use_id=%r outcome=%s code=%s rail=%r rule=%r "
+        "agent_name=%r agent_digest=%r run_id=%r",
         adapter.agent,
         adapter.event,
         quoted_identity(call.name),
@@ -1161,6 +1180,10 @@ def _log_check(adapter: HookAdapter, call: ToolInvocation, outcome: HookOutcome,
         outcome.kind,
         None if outcome.code is None else outcome.code.value,
         rail,
+        outcome.rule,
+        None if agent_name is None else quoted_identity(agent_name),
+        None if agent_digest is None else quoted_identity(agent_digest),
+        None if run_id is None else quoted_identity(run_id),
     )
 
 

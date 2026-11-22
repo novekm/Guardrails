@@ -486,12 +486,12 @@ class DogwoodToolRules:
         history: Optional[Sequence[Event]],
         now: datetime,
         unavailable: str = "the run's history is unavailable",
-    ) -> tuple[str, Optional[str]]:
-        """The outcome, "allow", "deny", "stop" or "quarantine", and the reason for any but allow. Without history the
-        call is denied, never allowed."""
+    ) -> tuple[str, Optional[str], Optional[str]]:
+        """The outcome, "allow", "deny", "stop" or "quarantine", the reason for any but allow, and the policies that
+        decided it, by label. Without history the call is denied, never allowed, and no policy decided."""
         subject = f"tool call '{quoted_identity(name)}'"
         if history is None:
-            return "deny", f"{subject} is denied: {unavailable}, and Dogwood rules need it"
+            return "deny", f"{subject} is denied: {unavailable}, and Dogwood rules need it", None
         action = tool_action(name)
         # The call being decided is an event of its own history, as AgentCore counts it.
         events = [*history, Event("request", action, now, self.kept_inputs(name, arguments))]
@@ -503,5 +503,5 @@ class DogwoodToolRules:
             agent["uid"], action, gateway["uid"], context, [agent, gateway], action_type=ACTION_TYPE
         )
         if decision.allowed:
-            return "allow", None
-        return decision.outcome, decision.reason(subject)
+            return "allow", None, decision.rule
+        return decision.outcome, decision.reason(subject), decision.rule

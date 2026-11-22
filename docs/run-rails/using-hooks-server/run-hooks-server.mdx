@@ -325,7 +325,7 @@ It has no OpenAPI or docs pages.
 The hooks server logs one line for each tool call it checks, with the agent's path, the tool name, the agent's call ID, the outcome, the error code, and what decided the call:
 
 ```text
-INFO:nemoguardrails.server.hooks.app:Hook check on /v1/hooks/claude-code: event=PreToolUse tool_name='Bash' tool_use_id='toolu_02' outcome=deny code=None rail='regex check tool call'
+INFO:nemoguardrails.server.hooks.app:Hook check on /v1/hooks/claude-code: event=PreToolUse tool_name='Bash' tool_use_id='toolu_02' outcome=deny code=None rail='regex check tool call' rule='regex check tool call' agent_name=None agent_digest=None run_id=None
 ```
 
 `rail` names the per-tool rail that blocked or failed, `tool policy` for a call the tool policy denied, or `None` when no rail decided, such as for an allow.

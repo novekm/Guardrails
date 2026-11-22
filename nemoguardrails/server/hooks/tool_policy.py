@@ -83,6 +83,14 @@ class ToolPolicy:
         """The arguments *name*'s `allowed_tools` entry lists, or None when any argument is allowed."""
         return self.allowed.get(name)
 
+    def deciding_list(self, name: str, arguments: Mapping[str, Any]) -> str:
+        """The list that decides a call to *name* with *arguments*: `blocked_tools` when it blocks the tool or an
+        argument the call passes, else `allowed_tools`."""
+        blocked = self.blocked.get(name, ())
+        if self.blocked_by_name(name) or any(argument in arguments for argument in blocked or ()):
+            return "blocked_tools"
+        return "allowed_tools"
+
     def decide(self, name: str, arguments: Mapping[str, Any]) -> Optional[str]:
         """Why the policy denies a call to *name* with *arguments*, or None when it lets the call through."""
         passed = arguments.keys()

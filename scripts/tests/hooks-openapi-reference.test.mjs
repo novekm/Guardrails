@@ -55,7 +55,7 @@ test("Fern retains all hooks routes and the object-valued request examples", { t
       ["endpoint_hooks.checkCodexToolCall", { command: "rm -rf /tmp/build" },
         { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "NeMo Guardrails: regex check tool call" } }, {}],
       ["endpoint_hooks.checkNemoRelayToolCall", { query: "" },
-        { decision: "deny", reason: "regex check tool call" }, { decision: "allow" }],
+        { decision: "deny", reason: "regex check tool call", rule: "regex check tool call" }, { decision: "allow", rule: "allowed_tools" }],
     ]) {
       const examples = endpoints.get(id).userSpecifiedExamples.map(({ example }) => example);
       const example = examples[0];

@@ -144,7 +144,7 @@ class TestDecisionRecord:
             "release-reviewer",
             "sha256:aaaa",
             "run-1",
-            "tool policy",
+            "stop_tools",
         )
         # The tool's input stays out of the record: only its argument names.
         assert stop["asked"] == {"hook": "claude-code", "tool_name": "delete_index", "argument_names": ["index"],

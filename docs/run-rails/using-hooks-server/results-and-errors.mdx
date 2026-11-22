@@ -40,10 +40,13 @@ A deny for Claude Code and Codex has the following shape, with the reason prefix
 A deny for NeMo Relay carries the reason without a prefix:
 
 ```json
-{"decision": "deny", "reason": "tool call 'WebFetch' is a blocked tool"}
+{"decision": "deny", "reason": "tool call 'WebFetch' is a blocked tool", "rule": "blocked_tools"}
 ```
 
-The responses carry no other fields.
+An answer for NeMo Relay, an allow included, names the rule that decided in `rule`: a Cedar policy's label, the `hooks_server` list (`allowed_tools`, `allow_unlisted_tools`, `blocked_tools`, `stop_tools` or `quarantine_tools`), the per-tool rail, or `quarantine` for an agent that is quarantined.
+`rule` is absent when no configured rule decided, such as a Cedar default deny or arguments that are not a JSON object.
+
+The Claude Code and Codex responses carry no other fields.
 Codex marks a hook whose output has a field it does not know as failed, and runs the tool.
 
 ## Deny Reasons

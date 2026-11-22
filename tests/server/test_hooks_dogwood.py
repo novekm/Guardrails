@@ -132,6 +132,29 @@ class TestCountCap:
         assert not allowed
         assert reason == "NeMo Guardrails: tool call 'Bash' is denied by Dogwood policy 'bash/at-most-2-in-5m'"
 
+    def test_the_relay_answer_and_the_record_name_the_dogwood_policy_that_decided(self, tmp_path):
+        relay = "/v1/hooks/nemo-relay"
+        headers = {
+            "x-nemo-agent-name": "release-reviewer",
+            "x-nemo-agent-digest": "sha256:abc",
+            "x-nemo-run-id": "run-1",
+        }
+        body = {"hook_event_name": "NemoRelayToolConditionalExecutionGuardrail", "tool_name": "Bash", "tool_input": {}}
+        with _server(tmp_path, self.POLICIES) as client:
+            answers = [client.post(relay, json=body, headers=headers).json() for _ in range(3)]
+        assert answers[0] == {"decision": "allow", "rule": "permit-all"}
+        assert answers[2] == {
+            "decision": "deny",
+            "reason": "tool call 'Bash' is denied by Dogwood policy 'bash/at-most-2-in-5m'",
+            "rule": "bash/at-most-2-in-5m",
+        }
+        records = [json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines()]
+        assert [record["rule"] for record in records if record["kind"] == "tool_call"] == [
+            "permit-all",
+            "permit-all",
+            "bash/at-most-2-in-5m",
+        ]
+
     def test_when_the_window_has_passed_the_call_is_allowed_again(self, tmp_path, monkeypatch):
         with _server(tmp_path, self.POLICIES) as client:
             for _ in range(2):

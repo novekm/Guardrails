@@ -102,11 +102,15 @@ def _claude_code_output(outcome: HookOutcome) -> dict:
 
 def _relay_decision(outcome: HookOutcome) -> dict:
     """The verdict the Relay plugin turns into its guardrail callback's `Ok(None)` or `Ok(Some(reason))`; a stop is
-    carried as its own decision, which a plugin that doesn't know it fails on, and Relay then blocks the call."""
+    carried as its own decision, which a plugin that doesn't know it fails on, and Relay then blocks the call. The
+    rule that decided is its own field, on an allow as on a refusal, and absent when no configured rule decided."""
     _require_decision(outcome)
-    if outcome.kind == "allow":
-        return {"decision": "allow"}
-    return {"decision": outcome.kind, "reason": outcome.reason}
+    body: dict = {"decision": outcome.kind}
+    if outcome.kind != "allow":
+        body["reason"] = outcome.reason
+    if outcome.rule is not None:
+        body["rule"] = outcome.rule
+    return body
 
 
 def _require_decision(outcome: HookOutcome) -> None:

@@ -71,7 +71,13 @@ def hooks_openapi() -> dict:
                 "type": "object",
                 "required": ["decision"],
                 "additionalProperties": False,
-                "properties": {"decision": {"type": "string", "const": "allow"}},
+                "properties": {
+                    "decision": {"type": "string", "const": "allow"},
+                    "rule": {
+                        "type": "string",
+                        "description": "The rule that decided: a Cedar policy's label, a hooks_server tool list, or a per-tool rail. Absent when no configured rule decided.",
+                    },
+                },
             },
             "RelayStop": {
                 "type": "object",
@@ -80,6 +86,10 @@ def hooks_openapi() -> dict:
                 "properties": {
                     "decision": {"type": "string", "enum": ["stop", "quarantine"]},
                     "reason": {"type": "string"},
+                    "rule": {
+                        "type": "string",
+                        "description": "The rule that decided: a Cedar policy's label, a hooks_server tool list, or a per-tool rail. Absent when no configured rule decided.",
+                    },
                 },
             },
             "ClaudeCodeStop": {
@@ -96,7 +106,14 @@ def hooks_openapi() -> dict:
                 "type": "object",
                 "required": ["decision", "reason"],
                 "additionalProperties": False,
-                "properties": {"decision": {"type": "string", "const": "deny"}, "reason": {"type": "string"}},
+                "properties": {
+                    "decision": {"type": "string", "const": "deny"},
+                    "reason": {"type": "string"},
+                    "rule": {
+                        "type": "string",
+                        "description": "The rule that decided: a Cedar policy's label, a hooks_server tool list, or a per-tool rail. Absent when no configured rule decided.",
+                    },
+                },
             },
             "HookError": {
                 "type": "object",

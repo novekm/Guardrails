@@ -588,6 +588,18 @@ class TestCheckTools:
 
 
 class TestHookOutcome:
+    def test_an_outcome_names_the_rule_that_decided_it(self):
+        """Any decision can name the rule that decided it; an error, which no rule decided, can't."""
+        assert HookOutcome.allow().with_rule("allowed_tools").rule == "allowed_tools"
+        assert HookOutcome.deny("no").with_rule("blocked_tools") == HookOutcome(
+            kind="deny", reason="no", rule="blocked_tools"
+        )
+        assert HookOutcome.stop("ends").with_rule(None).rule is None
+        with pytest.raises(ValueError, match="an error outcome has no rule"):
+            HookOutcome.error("broken").with_rule("x")
+        with pytest.raises(ValueError, match="needs a rule"):
+            HookOutcome.allow().with_rule("")
+
     @pytest.mark.parametrize(
         "fields",
         [
@@ -602,7 +614,7 @@ class TestHookOutcome:
         """Each kind's valid shape constructs and keeps the fields it was given."""
         outcome = HookOutcome(**fields)
 
-        assert dataclasses.asdict(outcome) == {"reason": None, "code": None, "message": None, **fields}
+        assert dataclasses.asdict(outcome) == {"reason": None, "code": None, "message": None, "rule": None, **fields}
 
     @pytest.mark.parametrize(
         "fields",

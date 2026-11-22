@@ -74,6 +74,14 @@ class CedarDecision:
     failed: tuple[str, ...] = ()
     # The policy language the reason names: "Cedar", or "Dogwood" for policies that read the run's history.
     language: str = "Cedar"
+    # The labels of the `permit` policies that matched an allowed request.
+    permitted_by: tuple[str, ...] = ()
+
+    @property
+    def rule(self) -> Optional[str]:
+        """The policies that decided, by label, or None for a default deny or a policy that failed to evaluate."""
+        labels = self.permitted_by if self.allowed else self.denied_by
+        return ", ".join(labels) or None
 
     def reason(self, subject: str) -> Optional[str]:
         """Why *subject* is denied, naming the deciding policies; None when it is allowed."""
@@ -201,7 +209,9 @@ class CedarPolicySet:
             failed = tuple(label for cedar_id, label in self.labels.items() if f"`{cedar_id}`" in " ".join(errors))
             return CedarDecision(allowed=False, failed=failed or ("unknown",), language=self.language)
         if decision == "Allow":
-            return CedarDecision(allowed=True)
+            return CedarDecision(
+                allowed=True, permitted_by=tuple(self.labels.get(reason, reason) for reason in reasons)
+            )
         selected = {self.outcomes.get(reason) for reason in reasons}
         outcome = "quarantine" if "quarantine" in selected else "stop" if "stop" in selected else "deny"
         return CedarDecision(
@@ -265,15 +275,16 @@ class CedarToolRules:
 
     def decide(
         self, name: str, arguments: Mapping[str, Any], agent_name: Optional[str], agent_digest: Optional[str]
-    ) -> tuple[str, Optional[str]]:
-        """The outcome, "allow", "deny", "stop" or "quarantine", and the reason for any but allow."""
+    ) -> tuple[str, Optional[str], Optional[str]]:
+        """The outcome, "allow", "deny", "stop" or "quarantine", the reason for any but allow, and the policies that
+        decided it, by label."""
         agent = _agent_entity(agent_name or "", agent_digest)
         tool = {"uid": _uid("Tool", name), "attrs": {"name": name}, "parents": []}
         context = {"arguments": cedar_record(arguments), "argument_names": sorted(arguments)}
         decision = self.policies.decide(agent["uid"], CALL_TOOL, tool["uid"], context, [agent, tool])
         if decision.allowed:
-            return "allow", None
-        return decision.outcome, decision.reason(f"tool call '{quoted_identity(name)}'")
+            return "allow", None, decision.rule
+        return decision.outcome, decision.reason(f"tool call '{quoted_identity(name)}'"), decision.rule
 
 
 @dataclass(frozen=True)

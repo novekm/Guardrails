@@ -190,11 +190,15 @@ class TestToolCall:
     @pytest.mark.parametrize(
         ("tool_name", "tool_input", "answer"),
         [
-            ("search", {"query": "gpus"}, {"decision": "allow"}),
+            ("search", {"query": "gpus"}, {"decision": "allow", "rule": "search/permit"}),
             (
                 "search",
                 {"query": ""},
-                {"decision": "deny", "reason": "tool call 'search' is denied by Cedar policy 'search/empty-query'"},
+                {
+                    "decision": "deny",
+                    "reason": "tool call 'search' is denied by Cedar policy 'search/empty-query'",
+                    "rule": "search/empty-query",
+                },
             ),
             (
                 "search",
@@ -208,12 +212,17 @@ class TestToolCall:
                 {
                     "decision": "stop",
                     "reason": "tool call 'delete_index' is stopped by Cedar policy 'stop/delete-index'",
+                    "rule": "stop/delete-index",
                 },
             ),
             (
                 "search",
                 {"query": "gpus", "admin_override": True},
-                {"decision": "stop", "reason": "tool call 'search' is stopped by Cedar policy 'stop/admin-override'"},
+                {
+                    "decision": "stop",
+                    "reason": "tool call 'search' is stopped by Cedar policy 'stop/admin-override'",
+                    "rule": "stop/admin-override",
+                },
             ),
         ],
     )
@@ -281,7 +290,8 @@ class TestToolCall:
                 headers={"X-NeMo-Agent-Name": "release-reviewer", "X-NeMo-Agent-Digest": "sha256:abc"},
             ).json()
             unnamed = client.post(RELAY, json=_relay("x", {})).json()
-        assert named == {"decision": "allow"}
+        # A policy with no @id is named by its file and position.
+        assert named == {"decision": "allow", "rule": "tools.cedar#0"}
         assert unnamed["decision"] == "deny"
 
     def test_arguments_that_are_not_an_object_are_denied_before_cedar(self, example):

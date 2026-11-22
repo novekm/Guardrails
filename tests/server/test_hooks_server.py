@@ -193,15 +193,21 @@ def _hook(agent: HookAgent, tool_name: str, tool_input: Any) -> dict:
     return {**_HOOK_BODIES[agent], "tool_name": tool_name, "tool_input": tool_input}
 
 
-def _allowed(agent: HookAgent) -> dict:
-    """*agent*'s allow."""
-    return {"decision": "allow"} if agent == "nemo-relay" else {}
+def _allowed(agent: HookAgent, rule: Optional[str] = None) -> dict:
+    """*agent*'s allow; Relay's names the *rule* that allowed the call."""
+    if agent != "nemo-relay":
+        return {}
+    return {"decision": "allow"} if rule is None else {"decision": "allow", "rule": rule}
 
 
-def _denied(agent: HookAgent, reason: str) -> dict:
-    """*agent*'s deny, for *reason*."""
+def _denied(agent: HookAgent, reason: str, rule: Optional[str] = None) -> dict:
+    """*agent*'s deny, for *reason*; Relay's names the *rule* that denied the call."""
     if agent == "nemo-relay":
-        return {"decision": "deny", "reason": reason}
+        return (
+            {"decision": "deny", "reason": reason}
+            if rule is None
+            else {"decision": "deny", "reason": reason, "rule": rule}
+        )
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -289,14 +295,17 @@ class TestChecks:
         """A call its tool's rail lets through gets the agent's allow."""
         response = client.post(f"/v1/hooks/{agent}", json=_hook(agent, "Bash", {"command": "npm test"}))
 
-        assert (response.status_code, response.json()) == (200, _allowed(agent))
+        assert (response.status_code, response.json()) == (200, _allowed(agent, "allow_unlisted_tools"))
 
     @pytest.mark.parametrize("agent", AGENTS)
     def test_call_a_rail_blocks_is_denied_with_the_rail_as_reason(self, client, agent):
         """A call its tool's rail blocks gets the agent's deny, naming the rail."""
         response = client.post(f"/v1/hooks/{agent}", json=_hook(agent, "Bash", {"command": "rm -rf /tmp/build"}))
 
-        assert (response.status_code, response.json()) == (200, _denied(agent, "regex check tool call"))
+        assert (response.status_code, response.json()) == (
+            200,
+            _denied(agent, "regex check tool call", "regex check tool call"),
+        )
 
     @pytest.mark.parametrize("agent", AGENTS)
     @pytest.mark.parametrize("tool_input", ["rm -rf /tmp/build", ["rm", "-rf"], None])
@@ -333,7 +342,7 @@ class TestChecks:
 
         response = client.post(f"/v1/hooks/{agent}", json=_hook(agent, "Read", {"file_path": "/etc/passwd"}))
 
-        assert (response.status_code, response.json()) == (200, _allowed(agent))
+        assert (response.status_code, response.json()) == (200, _allowed(agent, "allow_unlisted_tools"))
         check.assert_not_awaited()
 
     @pytest.mark.parametrize("agent", AGENTS)
@@ -355,7 +364,9 @@ class TestChecks:
         with TestClient(_app(BLOCKLIST_CONFIG)) as client:
             response = client.post(f"/v1/hooks/{agent}", json=_hook(agent, tool_name, tool_input))
 
-        expected = _allowed(agent) if reason is None else _denied(agent, reason)
+        expected = (
+            _allowed(agent, "allow_unlisted_tools") if reason is None else _denied(agent, reason, "blocked_tools")
+        )
         assert (response.status_code, response.json()) == (200, expected)
 
     def test_call_the_tool_policy_denies_is_answered_without_the_rails(self, monkeypatch):
@@ -384,7 +395,8 @@ class TestChecks:
 
         assert [record.getMessage() for record in caplog.records if record.name == hooks_app.__name__] == [
             "Hook check on /v1/hooks/claude-code: event=PreToolUse tool_name='WebFetch' "
-            "tool_use_id='toolu_01GHI789...' outcome=deny code=None rail='tool policy'"
+            "tool_use_id='toolu_01GHI789...' outcome=deny code=None rail='tool policy' rule='blocked_tools' "
+            "agent_name=None agent_digest=None run_id=None"
         ]
         assert "secret-7f3a" not in caplog.text
 
@@ -425,7 +437,10 @@ class TestChecks:
 
         response = client.post(f"/v1/hooks/{agent}", content=body, headers={"Content-Type": "text/plain"})
 
-        assert (response.status_code, response.json()) == (200, _denied(agent, "regex check tool call"))
+        assert (response.status_code, response.json()) == (
+            200,
+            _denied(agent, "regex check tool call", "regex check tool call"),
+        )
 
     @pytest.mark.parametrize("command", ["npm test", "rm -rf /tmp/build"], ids=["allow", "deny"])
     @pytest.mark.parametrize("agent", PRE_TOOL_USE_AGENTS)
@@ -443,9 +458,45 @@ class TestChecks:
 
         assert [record.getMessage() for record in caplog.records if record.name == hooks_app.__name__] == [
             "Hook check on /v1/hooks/claude-code: event=PreToolUse tool_name='Bash' "
-            "tool_use_id='toolu_01GHI789...' outcome=deny code=None rail='regex check tool call'"
+            "tool_use_id='toolu_01GHI789...' outcome=deny code=None rail='regex check tool call' "
+            "rule='regex check tool call' agent_name=None agent_digest=None run_id=None"
         ]
         assert "secret-7f3a" not in caplog.text
+
+
+class TestCallRecord:
+    def test_the_check_line_names_the_agent_its_digest_the_run_and_the_rule(self, client, caplog):
+        """The headers that name the caller and the run are recorded with the decision, and the rule beside them."""
+        caplog.set_level(logging.INFO)
+
+        client.post(
+            "/v1/hooks/nemo-relay",
+            json=_hook("nemo-relay", "Bash", {"command": "rm -rf /tmp/secret-7f3a"}),
+            headers={
+                "x-nemo-agent-name": "release-reviewer",
+                "x-nemo-agent-digest": "sha256:eea7",
+                "x-nemo-run-id": "run-42",
+            },
+        )
+
+        assert [record.getMessage() for record in caplog.records if record.name == hooks_app.__name__] == [
+            "Hook check on /v1/hooks/nemo-relay: event=NemoRelayToolConditionalExecutionGuardrail tool_name='Bash' "
+            "tool_use_id=None outcome=deny code=None rail='regex check tool call' rule='regex check tool call' "
+            "agent_name='release-reviewer' agent_digest='sha256:eea7' run_id='run-42'"
+        ]
+        assert "secret-7f3a" not in caplog.text
+
+    def test_one_call_s_headers_do_not_carry_into_the_next(self, client, caplog):
+        """Each check records only its own request's caller."""
+        caplog.set_level(logging.INFO)
+        named = {"x-nemo-agent-name": "release-reviewer", "x-nemo-run-id": "run-42"}
+
+        client.post("/v1/hooks/nemo-relay", json=_hook("nemo-relay", "Read", {}), headers=named)
+        client.post("/v1/hooks/nemo-relay", json=_hook("nemo-relay", "Read", {}))
+
+        lines = [record.getMessage() for record in caplog.records if record.name == hooks_app.__name__]
+        assert "agent_name='release-reviewer' agent_digest=None run_id='run-42'" in lines[0]
+        assert lines[1].endswith("agent_name=None agent_digest=None run_id=None")
 
 
 class TestSpecExamples:
@@ -457,8 +508,8 @@ class TestSpecExamples:
             ("claude-code", CLAUDE_CODE_MCP, {}),
             ("codex", CODEX_APPLY_PATCH, {}),
             ("codex", CODEX_MCP, {}),
-            ("nemo-relay", NEMO_RELAY_SEARCH, {"decision": "allow"}),
-            ("nemo-relay", NEMO_RELAY_EMPTY_QUERY, {"decision": "allow"}),
+            ("nemo-relay", NEMO_RELAY_SEARCH, {"decision": "allow", "rule": "allow_unlisted_tools"}),
+            ("nemo-relay", NEMO_RELAY_EMPTY_QUERY, {"decision": "allow", "rule": "allow_unlisted_tools"}),
             (
                 "claude-code",
                 CLAUDE_CODE_DESTRUCTIVE_BASH,
@@ -1020,7 +1071,11 @@ class TestExampleConfig:
         with TestClient(_example_app(agent)) as client:
             response = client.post(f"/v1/hooks/{agent}", json=_hook(agent, tool_name, tool_input))
 
-        expected = _allowed(agent) if reason is None else _denied(agent, reason)
+        # The example's tool list decides an allow and the policy's denies; its rail decides the rest.
+        if reason is None:
+            expected = _allowed(agent, "allowed_tools")
+        else:
+            expected = _denied(agent, reason, "allowed_tools" if reason.startswith("tool call") else reason)
         assert (response.status_code, response.json()) == (200, expected)
 
 

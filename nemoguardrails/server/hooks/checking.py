@@ -16,7 +16,7 @@
 """The bridge to the engine: the check a hook's tool call asks for, and the verdict the check's result gives."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Optional
 
 from nemoguardrails.rails.llm.options import RailsResult, RailStatus, ToolViolation, ToolViolationType
@@ -82,11 +82,18 @@ class HookOutcome:
     reason: Optional[str] = None
     code: Optional[HookErrorCode] = None
     message: Optional[str] = None
+    # The rule that decided, by the name the config gives it: a Cedar policy's label, a hooks_server tool list, or a
+    # per-tool rail's flow. None when no configured rule decided, such as an allow no rule spoke to, or an error.
+    rule: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Refuse any field the outcome's kind doesn't have, so only a valid allow, deny or error exists."""
         if self.code is not None:
             object.__setattr__(self, "code", HookErrorCode(self.code))
+        if self.rule is not None:
+            if self.kind == "error":
+                raise ValueError("an error outcome has no rule")
+            self._require_text("rule")
         if self.kind == "allow":
             self._require_unset("reason", "code", "message")
         elif self.kind in ("deny", "stop", "quarantine"):
@@ -111,6 +118,10 @@ class HookOutcome:
         for name in names:
             if getattr(self, name) is not None:
                 raise ValueError(f"a {self.kind} outcome has no {name}")
+
+    def with_rule(self, rule: Optional[str]) -> "HookOutcome":
+        """This outcome, naming *rule* as the rule that decided it."""
+        return replace(self, rule=rule)
 
     @classmethod
     def allow(cls) -> "HookOutcome":
