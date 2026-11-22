@@ -17,7 +17,9 @@ hooks_server:
 ```
 
 The server then adds one JSON line to the file for every decision it gives: each agent start, each tool call, each prompt and each model call.
-A line holds `seq`, `at`, `kind`, `agent_name`, `agent_digest`, `run_id` (from the `x-nemo-run-id` header), `asked`, `outcome`, `reason`, `rule` and `by`.
+A line holds `seq`, `at`, `kind`, `agent_name`, `agent_digest`, `run_id` (from the `x-nemo-run-id` header), `session_id`, `asked`, `outcome`, `reason`, `rule` and `by`.
+`session_id` is the caller's session: the `x-nemo-session-id` header, else the `session_id` that Claude Code sends in the body of each hook, when it is text of at most 256 characters; otherwise it is `null`.
+Lines written before the server recorded sessions have no `session_id`; the chain still checks, because each hash covers the fields its own line holds.
 For a tool call, `asked` names the tool and its argument names, never the argument values.
 The server writes the line before it answers. If the line can't be written, the server answers `500` with the code `decision_record_failed` and gives no decision.
 
@@ -27,7 +29,7 @@ The server refuses to start on a record whose chain is broken.
 
 | Read it | How |
 |---|---|
-| Every decision, or some of them | `GET /v1/decisions?kind=&outcome=&run_id=&agent_name=`, or `nemoguardrails hooks-record show FILE --run ID --outcome deny --kind model_call` |
+| Every decision, or some of them | `GET /v1/decisions?kind=&outcome=&run_id=&agent_name=&session_id=`, or `nemoguardrails hooks-record show FILE --run ID --session ID --outcome deny --kind model_call` |
 | Whether the chain holds | `GET /v1/decisions/check?head=`, or `nemoguardrails hooks-record check FILE --head HASH` (exits 0 when it holds, 1 when not) |
 
 The chain shows that the file wasn't changed after it was written, as long as the last `hash` (`head`) is kept somewhere the writer of the file can't change.

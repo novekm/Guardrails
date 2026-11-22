@@ -124,6 +124,11 @@ AGENT_NAME_HEADER = "x-nemo-agent-name"
 AGENT_DIGEST_HEADER = "x-nemo-agent-digest"
 # The header that names the run a tool call belongs to, so the owner of the run can ask whether a rule stopped it.
 RUN_ID_HEADER = "x-nemo-run-id"
+# The header that names the caller's session, such as the harness's own session id. Claude Code also sends its
+# `session_id` in each hook's body; the header wins when both are present.
+SESSION_ID_HEADER = "x-nemo-session-id"
+# The longest session id the record keeps; a longer or non-text value is not recorded.
+_MAX_SESSION_ID = 256
 # The most runs whose stop the server keeps; the oldest is forgotten first.
 _MAX_RUN_STOPS = 1024
 
@@ -503,6 +508,7 @@ def _record_tool_result(request: Request, body: dict) -> Response:
                 "agent_name": request.headers.get(AGENT_NAME_HEADER),
                 "agent_digest": request.headers.get(AGENT_DIGEST_HEADER),
                 "run_id": request.headers.get(RUN_ID_HEADER),
+                "session_id": _session_id(request, body),
                 # As for a tool call: the names of its arguments, and only the values a Dogwood policy reads.
                 "asked": {
                     "hook": "claude-code",
@@ -719,7 +725,7 @@ async def handle_model_call_hook(request: Request) -> Response:
 
 @_router.get("/v1/decisions", name="listDecisions", summary="The decision record", tags=["Decisions"])
 async def list_decisions(request: Request) -> Response:
-    """Every recorded decision, oldest first, filtered by `kind`, `outcome`, `run_id` and `agent_name`."""
+    """Every recorded decision, oldest first, filtered by `kind`, `outcome`, `run_id`, `agent_name` and `session_id`."""
     record: Optional[DecisionRecord] = request.app.state.decision_record
     if record is None:
         return _no_decision_record()
@@ -734,6 +740,7 @@ async def list_decisions(request: Request) -> Response:
         outcome=query.get("outcome"),
         run_id=query.get("run_id"),
         agent_name=query.get("agent_name"),
+        session_id=query.get("session_id"),
     )
     return JSONResponse({"decisions": selected})
 
@@ -760,6 +767,15 @@ def _no_decision_record() -> Response:
     )
 
 
+def _session_id(request: Request, body: Optional[dict] = None) -> Optional[str]:
+    """The caller's session: the `x-nemo-session-id` header, else the body's `session_id` (Claude Code sends one in
+    every hook), when it is text of at most 256 characters; None otherwise."""
+    for value in (request.headers.get(SESSION_ID_HEADER), (body or {}).get("session_id")):
+        if isinstance(value, str) and 0 < len(value) <= _MAX_SESSION_ID:
+            return value
+    return None
+
+
 def _record_decision(
     request: Request,
     *,
@@ -768,6 +784,7 @@ def _record_decision(
     asked: dict,
     outcome: HookOutcome,
     rule: Optional[str],
+    session_id: Optional[str] = None,
 ) -> Optional[Response]:
     """Add the decision to the record, when the config keeps one; an error response when it can't be written, so no
     decision is given that the record doesn't hold."""
@@ -781,6 +798,7 @@ def _record_decision(
                 "agent_name": agent[0],
                 "agent_digest": agent[1],
                 "run_id": request.headers.get(RUN_ID_HEADER),
+                "session_id": session_id if session_id is not None else _session_id(request),
                 "asked": asked,
                 "outcome": outcome.kind,
                 "reason": outcome.reason if outcome.kind != "error" else outcome.message,
@@ -881,7 +899,8 @@ async def _answer_hook(agent: HookAgent, request: Request) -> Response:
             "this hooks server's config sets only hooks_server.agent_start, so it checks no tool calls",
             code=HookErrorCode.CHECK_NOT_CONFIGURED,
         )
-    call = _parse_hook(adapter, await _read_json(request))
+    body = await _read_json(request)
+    call = _parse_hook(adapter, body)
     identity = (request.headers.get(AGENT_NAME_HEADER), request.headers.get(AGENT_DIGEST_HEADER))
     _decided_by.set(None)
     dogwood: Optional[DogwoodToolRules] = request.app.state.dogwood_tool_rules
@@ -908,6 +927,7 @@ async def _answer_hook(agent: HookAgent, request: Request) -> Response:
         request,
         kind="tool_call",
         agent=identity,
+        session_id=_session_id(request, body if isinstance(body, dict) else None),
         # The tool's input stays out of the record, as it stays out of the log: only the names of its arguments.
         asked={
             "hook": agent,

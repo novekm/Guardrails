@@ -35,6 +35,7 @@ def show(
     outcome: Optional[str] = typer.Option(None, "--outcome", help="Only this outcome: allow, deny, stop, quarantine."),
     kind: Optional[str] = typer.Option(None, "--kind", help="Only this kind: agent_start, tool_call, model_call."),
     agent: Optional[str] = typer.Option(None, "--agent", help="Only the decisions about this agent name."),
+    session: Optional[str] = typer.Option(None, "--session", help="Only the decisions of this caller session id."),
 ):
     """Print the recorded decisions, one JSON object per line, oldest first."""
     try:
@@ -42,7 +43,9 @@ def show(
     except decision_record.DecisionRecordError as exc:
         typer.secho(str(exc), fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
-    for entry in decision_record.select(entries, kind=kind, outcome=outcome, run_id=run, agent_name=agent):
+    for entry in decision_record.select(
+        entries, kind=kind, outcome=outcome, run_id=run, agent_name=agent, session_id=session
+    ):
         typer.echo(json.dumps(entry, sort_keys=True))
 
 

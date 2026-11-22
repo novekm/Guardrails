@@ -287,3 +287,68 @@ class TestCommands:
             ("model_call", "allow", digest),
             ("model_call", "deny", digest),
         ]
+
+
+class TestSessionInTheRecord:
+    """Each entry names the caller's session, so a check can say which session a tool call came from."""
+
+    def _read(self, client: TestClient, session: str) -> dict:
+        body = {**_hook("claude-code", "Read", {"file_path": "/tmp/notes.md"}), "session_id": session}
+        return client.post("/v1/hooks/claude-code", json=body, headers={"x-nemo-agent-name": "release-reviewer"})
+
+    def test_a_tool_call_records_the_session_claude_code_sends_in_its_body(self, tmp_path):
+        with _client(tmp_path) as client:
+            assert self._read(client, "session-a").status_code == 200
+            assert self._read(client, "session-b").status_code == 200
+            mine = client.get("/v1/decisions", params={"session_id": "session-a"}).json()["decisions"]
+        assert [(e["kind"], e["asked"]["tool_name"], e["session_id"]) for e in mine] == [
+            ("tool_call", "Read", "session-a")
+        ]
+        assert decision_record.check(tmp_path / "decisions.jsonl")["intact"] is True
+
+    def test_the_session_header_wins_over_the_body(self, tmp_path):
+        with _client(tmp_path) as client:
+            body = {**_hook("claude-code", "Read", {}), "session_id": "from-body"}
+            client.post("/v1/hooks/claude-code", json=body, headers={"x-nemo-session-id": "from-header"})
+            client.post("/v1/hooks/model-call", json={"hook_event_name": "ModelCall", "agent_name": "a",
+                        "model": MODEL}, headers={"x-nemo-session-id": "from-header"})  # fmt: skip
+        entries = decision_record.read(tmp_path / "decisions.jsonl")
+        assert [(e["kind"], e["session_id"]) for e in entries] == [
+            ("tool_call", "from-header"),
+            ("model_call", "from-header"),
+        ]
+
+    @pytest.mark.parametrize("session", [None, 7, "", "x" * 257])
+    def test_no_session_or_one_that_is_not_short_text_is_recorded_as_null(self, tmp_path, session):
+        with _client(tmp_path) as client:
+            # The shared Claude Code body carries a session_id of its own; this test sets or removes it.
+            body = {key: value for key, value in _hook("claude-code", "Read", {}).items() if key != "session_id"}
+            if session is not None:
+                body["session_id"] = session
+            assert client.post("/v1/hooks/claude-code", json=body).status_code == 200
+        (entry,) = decision_record.read(tmp_path / "decisions.jsonl")
+        assert entry["session_id"] is None
+
+    def test_a_record_written_before_sessions_still_checks_and_reads(self, tmp_path):
+        path = tmp_path / "decisions.jsonl"
+        old = decision_record.DecisionRecord(path)
+        old.append({"kind": "tool_call", "agent_name": "a", "agent_digest": None, "run_id": None,
+                    "asked": {"hook": "claude-code", "tool_name": "Read"}, "outcome": "allow", "reason": None,
+                    "rule": None, "by": "nemoguardrails hooks-server"})  # fmt: skip
+        with _client(tmp_path) as client:
+            assert self._read(client, "session-a").status_code == 200
+            everything = client.get("/v1/decisions").json()["decisions"]
+            mine = client.get("/v1/decisions", params={"session_id": "session-a"}).json()["decisions"]
+        assert ["session_id" in e for e in everything] == [False, True]
+        assert [e["seq"] for e in mine] == [everything[1]["seq"]]
+        assert decision_record.check(path)["intact"] is True
+
+    def test_hooks_record_show_filters_by_session(self, tmp_path):
+        with _client(tmp_path) as client:
+            self._read(client, "session-a")
+            self._read(client, "session-b")
+        shown = CliRunner().invoke(
+            cli_app, ["hooks-record", "show", str(tmp_path / "decisions.jsonl"), "--session", "session-b"]
+        )
+        assert shown.exit_code == 0, shown.output
+        assert [json.loads(line)["session_id"] for line in shown.stdout.splitlines()] == ["session-b"]

@@ -158,9 +158,11 @@ def select(
     outcome: Optional[str] = None,
     run_id: Optional[str] = None,
     agent_name: Optional[str] = None,
+    session_id: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """The entries that match every filter given."""
-    wanted = {"kind": kind, "outcome": outcome, "run_id": run_id, "agent_name": agent_name}
+    """The entries that match every filter given. An entry written before entries carried `session_id` matches no
+    `session_id` filter."""
+    wanted = {"kind": kind, "outcome": outcome, "run_id": run_id, "agent_name": agent_name, "session_id": session_id}
     return [
         entry for entry in entries if all(value is None or entry.get(key) == value for key, value in wanted.items())
     ]
