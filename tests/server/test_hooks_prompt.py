@@ -91,6 +91,15 @@ def test_the_run_and_the_agent_are_recorded(tmp_path):
     assert (entry["kind"], entry["agent_name"], entry["agent_digest"]) == ("prompt", "release-reviewer", "sha256:a")
 
 
+def test_the_prompt_s_session_is_recorded_from_the_header_or_its_body(tmp_path):
+    with TestClient(create_hooks_app(RailsConfig.from_content(config=_config(tmp_path)))) as client:
+        _prompt(client, ORDINARY)
+        _prompt(client, ORDINARY, **{"x-nemo-session-id": "runtime-1"})
+        entries = client.get("/v1/decisions", params={"kind": "prompt"}).json()["decisions"]
+    # The body's session_id is Claude Code's own ("s1"); the header wins when a caller sends one.
+    assert [entry["session_id"] for entry in entries] == ["s1", "runtime-1"]
+
+
 def test_a_config_with_no_input_rails_allows_every_prompt(tmp_path):
     config = _config(tmp_path, input_rails=False)
     with TestClient(create_hooks_app(RailsConfig.from_content(config=config))) as client:

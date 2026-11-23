@@ -569,6 +569,7 @@ async def _answer_prompt(request: Request, body: dict) -> Response:
         request,
         kind="prompt",
         agent=identity,
+        session_id=_session_id(request, body if isinstance(body, dict) else None),
         # The prompt's text stays out of the record, as a tool's input does: its digest and length name it.
         asked={
             "hook": "claude-code",
