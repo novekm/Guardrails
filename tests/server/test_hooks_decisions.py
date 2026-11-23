@@ -352,3 +352,18 @@ class TestSessionInTheRecord:
         )
         assert shown.exit_code == 0, shown.output
         assert [json.loads(line)["session_id"] for line in shown.stdout.splitlines()] == ["session-b"]
+
+    def test_one_call_checked_on_two_paths_is_two_entries_told_apart_by_hook(self, tmp_path):
+        """A harness hook and NeMo Relay's plugin each ask about the same tool call: two enforcement points,
+        two entries, each with the run and session its caller sent and the path in `asked.hook`."""
+        ids = {"x-nemo-agent-name": "release-reviewer", "x-nemo-run-id": "runtime-7", "x-nemo-session-id": "runtime-7"}
+        with _client(tmp_path) as client:
+            hook = {**_hook("claude-code", "Read", {"file_path": "/tmp/notes.md"}), "session_id": "claude-session"}
+            assert client.post("/v1/hooks/claude-code", json=hook, headers=ids).status_code == 200
+            relay = _hook("nemo-relay", "Read", {"file_path": "/tmp/notes.md"})
+            assert client.post("/v1/hooks/nemo-relay", json=relay, headers=ids).json()["decision"] == "allow"
+            mine = client.get("/v1/decisions", params={"session_id": "runtime-7"}).json()["decisions"]
+        assert [(e["asked"]["hook"], e["run_id"], e["session_id"], e["asked"]["call_id"]) for e in mine] == [
+            ("claude-code", "runtime-7", "runtime-7", _hook("claude-code", "Read", {})["tool_use_id"]),
+            ("nemo-relay", "runtime-7", "runtime-7", None),
+        ]
