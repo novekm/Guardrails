@@ -38,6 +38,7 @@ use std::sync::Arc;
 use nemo_relay_plugin::{
     ConfigDiagnostic, DiagnosticLevel, Json, NativePlugin, PluginContext, PluginRuntime,
 };
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, json};
 
 use crate::client::{CheckFailure, HooksClient, Verdict};
@@ -95,6 +96,7 @@ impl NativePlugin for NeMoGuardrailsClientPlugin {
         let check = Arc::new(ToolCallCheck {
             client: HooksClient::new(&config)?,
             runtime: ctx.runtime(),
+            require_run_context: config.require_run_context,
         });
         ctx.register_tool_conditional_execution_guardrail(
             GUARDRAIL_NAME,
@@ -111,6 +113,7 @@ impl NativePlugin for NeMoGuardrailsClientPlugin {
 struct ToolCallCheck {
     client: HooksClient,
     runtime: PluginRuntime,
+    require_run_context: bool,
 }
 
 impl ToolCallCheck {
@@ -120,9 +123,15 @@ impl ToolCallCheck {
         tool_name: &str,
         tool_input: &Json,
     ) -> nemo_relay_plugin::Result<Option<String>> {
+        let headers = if self.require_run_context {
+            self.scope_headers()
+                .map_err(|failure| self.report_failure(tool_name, &failure))?
+        } else {
+            HeaderMap::new()
+        };
         let verdict = self
             .client
-            .check_tool_call(tool_name, tool_input)
+            .check_tool_call_with_headers(tool_name, tool_input, headers)
             .await
             .map_err(|failure| self.report_failure(tool_name, &failure))?;
         match &verdict {
@@ -133,6 +142,20 @@ impl ToolCallCheck {
             Verdict::Allow | Verdict::Deny { .. } => {}
         }
         Ok(rejection(tool_name, &verdict))
+    }
+
+    /// Only the calling host's scope stack can identify the run and session.
+    fn scope_headers(&self) -> Result<HeaderMap, CheckFailure> {
+        let failure = |detail| CheckFailure::Unanswered { detail };
+        let snapshot = self
+            .runtime
+            .current_scope_stack_snapshot()
+            .map_err(failure)?
+            .ok_or_else(|| failure("no Relay scope is active for this tool call".into()))?;
+        // SDKs that omit scope metadata serialize only the handle and type.
+        // Required context fails closed on those builds as well as on old hosts.
+        let scopes = serde_json::to_value(snapshot.scopes).map_err(|e| failure(e.to_string()))?;
+        run_headers(&scopes)
     }
 
     /// Emits the stop mark, and logs a warning when the host can't take it. The call is
@@ -161,6 +184,48 @@ impl ToolCallCheck {
         let _ = self.runtime.warn(PLUGIN_KIND, &message, Some(&fields));
         message
     }
+}
+
+/// Both IDs must come from the same host-owned scope. An incomplete inner
+/// operation cannot inherit either ID from another invocation.
+fn run_headers(scopes: &Json) -> Result<HeaderMap, CheckFailure> {
+    let metadata = scopes
+        .as_array()
+        .and_then(|scopes| {
+            scopes
+                .iter()
+                .rev()
+                .filter_map(|scope| scope.get("metadata"))
+                .find(|metadata| {
+                    metadata.get("run_id").is_some() || metadata.get("session_id").is_some()
+                })
+        })
+        .ok_or_else(|| CheckFailure::Unanswered {
+            detail: "missing trusted operation scope".into(),
+        })?;
+    let mut headers = HeaderMap::new();
+    for (key, header) in [
+        ("run_id", "x-nemo-run-id"),
+        ("session_id", "x-nemo-session-id"),
+    ] {
+        let invalid = || CheckFailure::Unanswered {
+            detail: format!("missing or invalid {key} in the operation scope"),
+        };
+        let value = metadata
+            .get(key)
+            .and_then(Json::as_str)
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= 256
+                    && id.trim() == *id
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+            })
+            .ok_or_else(invalid)?;
+        headers.insert(header, HeaderValue::from_str(value).map_err(|_| invalid())?);
+    }
+    Ok(headers)
 }
 
 /// The guardrail's rejection for a verdict, or `None` when the call may run.
@@ -231,6 +296,22 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn operation_headers_use_one_scope_and_require_a_complete_pair() {
+        let pair = json!({"metadata": {"run_id":"run-a", "session_id":"session-a"}});
+        let headers = run_headers(&json!([pair, {"scope_id":"tool"}])).unwrap();
+        assert_eq!(headers["x-nemo-run-id"], "run-a");
+        assert_eq!(headers["x-nemo-session-id"], "session-a");
+        for incomplete in [
+            json!([]),
+            json!([{"scope_id":"from-public-sdk","scope_type":"tool"}]),
+            json!([pair, {"metadata":{"run_id":"run-b"}}]),
+            json!([{"metadata":{"run_id":"run-a","session_id":"bad\r\nheader"}}]),
+        ] {
+            assert!(run_headers(&incomplete).is_err());
+        }
+    }
 
     /// Validates a JSON component config as Relay does.
     fn validate(config: Json) -> Vec<ConfigDiagnostic> {

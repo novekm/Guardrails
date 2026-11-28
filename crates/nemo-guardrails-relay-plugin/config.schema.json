@@ -14,6 +14,11 @@
       "default": {},
       "description": "Headers sent with every call to the service, as an object of header names and string values, for a proxy or gateway in front of it, such as authorization. Values are treated as sensitive, so the plugin rather than this schema checks them: a schema error would quote the value. Headers the plugin's HTTP client controls, such as content-type and content-length, are rejected."
     },
+    "require_run_context": {
+      "type": "boolean",
+      "default": false,
+      "description": "Require run_id and session_id together on one native Relay scope. A missing or invalid identity blocks the tool before sending its request."
+    },
     "timeout_millis": {
       "type": "integer",
       "minimum": 1,

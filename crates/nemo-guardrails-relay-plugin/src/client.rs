@@ -21,7 +21,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Deserializer};
@@ -155,6 +155,16 @@ impl HooksClient {
         tool_name: &str,
         tool_input: &Json,
     ) -> Result<Verdict, CheckFailure> {
+        self.check_tool_call_with_headers(tool_name, tool_input, HeaderMap::new())
+            .await
+    }
+
+    pub(crate) async fn check_tool_call_with_headers(
+        &self,
+        tool_name: &str,
+        tool_input: &Json,
+        headers: HeaderMap,
+    ) -> Result<Verdict, CheckFailure> {
         // Exactly the fields the endpoint accepts: it rejects any other with a 422.
         let body = json!({
             "hook_event_name": HOOK_EVENT_NAME,
@@ -164,6 +174,7 @@ impl HooksClient {
         let response = self
             .http
             .post(self.url.clone())
+            .headers(headers)
             .header(CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send()

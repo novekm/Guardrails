@@ -57,6 +57,8 @@ pub struct NeMoGuardrailsClientConfig {
     pub endpoint: Url,
     /// Headers sent with every call to the service, with their values marked sensitive.
     pub headers: HeaderMap,
+    /// Require the host to supply both run and session IDs on every tool check.
+    pub require_run_context: bool,
     /// Time limit for one call to the service.
     pub timeout: Duration,
     /// Tool conditional-execution guardrail priority. Lower values run earlier.
@@ -97,6 +99,7 @@ struct RawConfig {
     endpoint: String,
     // Read as JSON and checked by `header_map`, because serde's type errors quote the value.
     headers: Json,
+    require_run_context: bool,
     timeout_millis: u64,
     priority: i32,
     // Reserved by the Relay SDK for its executor settings, which the SDK validates.
@@ -109,6 +112,7 @@ impl Default for RawConfig {
         Self {
             endpoint: String::new(),
             headers: Json::Object(Map::new()),
+            require_run_context: false,
             timeout_millis: DEFAULT_TIMEOUT_MILLIS,
             priority: 0,
             _executor: IgnoredAny,
@@ -126,6 +130,7 @@ impl NeMoGuardrailsClientConfig {
         Ok(Self {
             endpoint: parse_endpoint(&raw.endpoint)?,
             headers: header_map(&raw.headers)?,
+            require_run_context: raw.require_run_context,
             timeout: parse_timeout(raw.timeout_millis)?,
             priority: raw.priority,
         })
@@ -243,6 +248,7 @@ mod tests {
 
         assert_eq!(config.endpoint.as_str(), "http://127.0.0.1:8100/");
         assert!(config.headers.is_empty());
+        assert!(!config.require_run_context);
         assert_eq!(
             config.timeout,
             Duration::from_millis(DEFAULT_TIMEOUT_MILLIS)
@@ -258,6 +264,7 @@ mod tests {
             "headers": {"Authorization": "Bearer token"},
             "timeout_millis": 25_000,
             "priority": -5,
+            "require_run_context": true,
             "executor": {"worker_threads": 2}
         }))
         .expect("config is valid");
@@ -269,6 +276,7 @@ mod tests {
         assert_eq!(config.headers["authorization"], "Bearer token");
         assert_eq!(config.timeout, Duration::from_millis(25_000));
         assert_eq!(config.priority, -5);
+        assert!(config.require_run_context);
     }
 
     /// Joining the hook path keeps the endpoint's path prefix, with or without a trailing slash.

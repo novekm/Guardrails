@@ -48,6 +48,7 @@ Most of its fields say how to reach the NeMo Guardrails service; the rails are c
 |---|---|---|
 | `endpoint` | — | Required. Base URL of the NeMo Guardrails service (its hooks server), using http or https, such as `http://127.0.0.1:8100`. The plugin calls the service's `/v1/hooks/nemo-relay` endpoint, keeping any path prefix. It must not contain a username or password; send credentials in `headers`. |
 | `headers` | `{}` | Headers sent with every call to the service, as header names and string values. The service has no authentication of its own, so these serve a proxy or gateway in front of it, such as an `authorization` header. Values are treated as sensitive, and no error quotes one. Headers the plugin's HTTP client controls, such as `content-type`, `content-length` and `host`, are rejected. |
+| `require_run_context` | `false` | Require the calling host to provide `run_id` and `session_id` together in its Relay scope metadata. The plugin sends those IDs as `x-nemo-run-id` and `x-nemo-session-id` on each check. With this option enabled, an SDK or host without scope metadata, or a missing or invalid ID, blocks the call. |
 | `timeout_millis` | `25000` | Time limit for one call to the service, in milliseconds. Keep it under the host's hook limit: 30 seconds for Claude Code and Codex hooks, 5 seconds by default for pi. |
 | `priority` | `0` | Priority of the plugin's tool conditional-execution guardrail among Relay's guardrails. Lower values run earlier. |
 | `executor` | — | Reserved by the Relay SDK for its executor settings. |
